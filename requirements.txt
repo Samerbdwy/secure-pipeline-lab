@@ -1,5 +1,8 @@
-flask==3.0.3
-werkzeug==3.0.6
-# Used by a planned "fetch URL" feature. Deliberately OLD versions with known CVEs.
-requests==2.19.1
-urllib3==1.23
+# FIX: removed the unused, vulnerable requests/urllib3 (less code = smaller attack surface)
+# and upgraded Flask/Werkzeug to the current patched releases.
+# Lesson: SCA is continuous — a version that is clean today can get a new CVE tomorrow,
+# which is exactly why the pipeline runs this scan on every build.
+#   pip index versions flask
+#   pip index versions werkzeug
+flask==3.1.3
+werkzeug==3.1.9

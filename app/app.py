@@ -6,7 +6,9 @@ FOR LEARNING ONLY. Run it locally or in CI. Never deploy it to the internet.
 There are 6 planted bugs in this file. Find them yourself first,
 then check FIXES.md.
 """
+import ipaddress
 import os
+import secrets
 import sqlite3
 import subprocess
 
@@ -18,8 +20,9 @@ app = Flask(__name__)
 # ---------------------------------------------------------------
 # Configuration
 # ---------------------------------------------------------------
-app.config["SECRET_KEY"] = "Zq8vR2mXkP4tLw9sYb3NfH7cJd6GaE1uT5yQ"
-INTERNAL_API_TOKEN = "nv_tok_8KfQ2xLmR7pZ4wTb9YcHs3NdJ6vG1aEu"
+# FIX 1: secrets come from the environment (in Azure: Key Vault + managed identity)
+app.config["SECRET_KEY"] = os.environ.get("NOTESVAULT_SECRET_KEY") or secrets.token_hex(32)
+INTERNAL_API_TOKEN = os.environ.get("NOTESVAULT_API_TOKEN", "")
 
 DB_PATH = os.path.join(os.path.dirname(__file__), "notes.db")
 
@@ -55,6 +58,17 @@ def current_user():
     return session.get("user_id")
 
 
+# BONUS FIX (ZAP findings): security headers on every response
+@app.after_request
+def security_headers(resp):
+    resp.headers["X-Content-Type-Options"] = "nosniff"
+    resp.headers["X-Frame-Options"] = "DENY"
+    resp.headers["Content-Security-Policy"] = "default-src 'none'; frame-ancestors 'none'"
+    resp.headers["Referrer-Policy"] = "no-referrer"
+    resp.headers["Cache-Control"] = "no-store"
+    return resp
+
+
 # ---------------------------------------------------------------
 # Routes
 # ---------------------------------------------------------------
@@ -81,7 +95,9 @@ def get_note(note_id):
     if not current_user():
         return jsonify(error="login required"), 401
     conn = db()
-    note = conn.execute("SELECT id, owner_id, title, body FROM notes WHERE id = ?", (note_id,)).fetchone()
+    # FIX 2 (IDOR): only return the note if it belongs to the logged-in user
+    note = conn.execute("SELECT id, owner_id, title, body FROM notes WHERE id = ? AND owner_id = ?",
+                        (note_id, current_user())).fetchone()
     conn.close()
     if not note:
         return jsonify(error="not found"), 404
@@ -92,7 +108,8 @@ def get_note(note_id):
 def search():
     q = request.args.get("q", "")
     conn = db()
-    rows = conn.execute(f"SELECT id, title FROM notes WHERE title LIKE '%{q}%'").fetchall()
+    # FIX 3 (SQLi): parameterised query
+    rows = conn.execute("SELECT id, title FROM notes WHERE title LIKE ?", (f"%{q}%",)).fetchall()
     conn.close()
     return jsonify([dict(r) for r in rows])
 
@@ -100,16 +117,23 @@ def search():
 @app.get("/ping")
 def ping():
     host = request.args.get("host", "127.0.0.1")
-    out = subprocess.run("ping -c 1 " + host, shell=True, capture_output=True, text=True, timeout=10)
+    # FIX 4 (command injection): validate input + no shell, argument list only
+    try:
+        ipaddress.ip_address(host)
+    except ValueError:
+        return jsonify(error="host must be an IP address"), 400
+    out = subprocess.run(["ping", "-c", "1", host], capture_output=True, text=True, timeout=10)
     return jsonify(output=out.stdout)
 
 
 @app.get("/hello")
 def hello():
     name = request.args.get("name", "world")
-    return render_template_string("<h1>Hello " + name + "!</h1>")
+    # FIX 5 (SSTI): user data is passed as a variable, never as template code
+    return render_template_string("<h1>Hello {{ name }}!</h1>", name=name)
 
 
 if __name__ == "__main__":
     init_db()
-    app.run(host="0.0.0.0", port=5000, debug=True)
+    # FIX 6: never run with debug=True (Werkzeug debugger = remote code execution)
+    app.run(host="0.0.0.0", port=5000, debug=os.environ.get("FLASK_DEBUG") == "1")
