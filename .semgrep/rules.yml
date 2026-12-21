@@ -1,0 +1,36 @@
+# Custom Semgrep rules written for this project (talking point: "I wrote my own SAST rules").
+rules:
+  - id: sql-built-with-fstring
+    languages: [python]
+    severity: ERROR
+    message: SQL query built with an f-string or concatenation. Use parameterised queries (?, params). [CWE-89]
+    pattern-either:
+      - pattern: $DB.execute(f"...", ...)
+      - pattern: $DB.execute("..." + $X, ...)
+      - pattern: $DB.execute("..." % $X, ...)
+  - id: subprocess-with-shell-true
+    languages: [python]
+    severity: ERROR
+    message: subprocess called with shell=True. User input can inject OS commands. Pass an argument list without a shell. [CWE-78]
+    pattern-either:
+      - pattern: subprocess.run(..., shell=True, ...)
+      - pattern: subprocess.Popen(..., shell=True, ...)
+      - pattern: subprocess.call(..., shell=True, ...)
+      - pattern: os.system(...)
+  - id: template-built-from-string-concat
+    languages: [python]
+    severity: ERROR
+    message: render_template_string built with concatenation. This is Server-Side Template Injection (possible RCE). Pass data as template variables. [CWE-1336]
+    pattern-either:
+      - pattern: render_template_string($A + $B, ...)
+      - pattern: render_template_string(f"...", ...)
+  - id: flask-debug-enabled
+    languages: [python]
+    severity: ERROR
+    message: Flask debug=True exposes the Werkzeug debugger (remote code execution). Never enable it outside local dev. [CWE-489]
+    pattern: $APP.run(..., debug=True, ...)
+  - id: hardcoded-flask-secret-key
+    languages: [python]
+    severity: ERROR
+    message: Hardcoded SECRET_KEY. Load it from an environment variable or Azure Key Vault. [CWE-798]
+    pattern: $APP.config["SECRET_KEY"] = "..."

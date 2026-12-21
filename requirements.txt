@@ -1,0 +1,5 @@
+flask==3.0.3
+werkzeug==3.0.6
+# Used by a planned "fetch URL" feature. Deliberately OLD versions with known CVEs.
+requests==2.19.1
+urllib3==1.23
